@@ -153,6 +153,8 @@ const EMAIL_RULE = {
     const local = m[1].toLowerCase(), domain = m[2].toLowerCase(), tld = m[3].toLowerCase();
     if (FILE_EXT_TLD.has(tld)) return false;
     if (/@\d+x\./.test(value)) return false;
+    // Cut-off GitHub noreply address ("…@users.noreply" + "github.com" split in code) – not a real domain, nothing personal.
+    if (tld === 'noreply' && /(^|\.)users\.noreply$/.test(domain)) return false;
     if (PH_EMAIL_DOMAIN.test(domain) || PH_EMAIL_LOCAL.has(local)) return 'placeholder';
     return true;
   },
