@@ -1,0 +1,16 @@
+node_modules/
+__pycache__/
+.venv/
+venv/
+data/
+.env
+.env.*
+!.env.example
+dist/
+build/
+out/
+*.log
+logs/
+npm-debug.log*
+.DS_Store
+Thumbs.db

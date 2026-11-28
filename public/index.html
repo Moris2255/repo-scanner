@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Repo-Scanner</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="icon.svg" alt="" width="26" height="26">
+      <span class="name">Repo-Scanner</span>
+      <span class="ver" id="ver"></span>
+    </div>
+    <div class="ai-pill" id="aiPill" title="Local AI via Ollama"><span class="dot"></span><span id="aiText">Checking Ollama…</span></div>
+  </header>
+
+  <main>
+    <section class="card scanbox">
+      <form id="scanForm" autocomplete="off">
+        <label class="lbl" for="target">Folder path or GitHub link</label>
+        <div class="row">
+          <input id="target" list="recent" spellcheck="false" placeholder="C:\path\to\project   or   https://github.com/owner/repo">
+          <datalist id="recent"></datalist>
+          <button type="button" class="btn ghost" id="browse">Browse…</button>
+          <button type="submit" class="btn primary" id="scanBtn">Scan</button>
+        </div>
+        <div class="opts">
+          <label class="check"><input type="checkbox" id="optHistory"> <span>Git history <em>(all commits + authors)</em></span></label>
+          <label class="check"><input type="checkbox" id="optAI"> <span>AI check</span></label>
+          <label class="sel">Model <select id="model"></select></label>
+        </div>
+      </form>
+    </section>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="results" role="tab">Results</button>
+      <button class="tab" data-tab="settings" role="tab">Settings</button>
+    </nav>
+
+    <section id="tab-results" class="tabpane">
+      <div class="card progress hidden" id="progress">
+        <div class="steps" id="steps"></div>
+        <div class="bar"><div class="fill" id="fill"></div></div>
+        <div class="prow">
+          <span class="plabel" id="plabel"></span>
+          <span class="pcount" id="pcount"></span>
+          <button class="btn ghost small" id="cancel">Cancel</button>
+        </div>
+      </div>
+
+      <div id="empty" class="emptystate">
+        <p class="big">Find secrets and private data before you publish.</p>
+        <p>Enter a project folder or a GitHub link and press <b>Scan</b>. The scanner only reads files – it never changes anything – and nothing leaves this PC.</p>
+      </div>
+
+      <div id="result" class="hidden">
+        <div class="summary" id="summary">
+          <div class="stext"><div class="shead" id="shead"></div><div class="ssub" id="ssub"></div></div>
+          <a class="btn ghost" id="export" download>Export Markdown</a>
+        </div>
+        <div class="aimsg hidden" id="aimsg"></div>
+        <div class="filters" id="filters"></div>
+        <div id="findings"></div>
+        <details class="card dismissed hidden" id="dismissedBox">
+          <summary id="dismissedHead"></summary>
+          <div id="dismissed"></div>
+        </details>
+        <div class="notes" id="notes"></div>
+      </div>
+    </section>
+
+    <section id="tab-settings" class="tabpane hidden">
+      <div class="card">
+        <div class="shdr"><h2>What to look for</h2><span class="saved" id="saved"></span></div>
+        <div class="cats" id="cats"></div>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <h2>Forbidden words</h2>
+          <p class="hint">Words that must never be in the project, e.g. your name or e-mail. One per line, case-insensitive. Also checked in file names and commit authors.</p>
+          <textarea id="forbiddenWords" rows="6" spellcheck="false"></textarea>
+        </div>
+        <div class="card">
+          <h2>Allowed values</h2>
+          <p class="hint">Values that are fine to have, one per line. <code>*</code> is a wildcard, e.g. <code>*@users.noreply.github.com</code> or <code>192.168.1.*</code>.</p>
+          <textarea id="allowValues" rows="6" spellcheck="false"></textarea>
+        </div>
+        <div class="card">
+          <h2>Allowed files &amp; folders</h2>
+          <p class="hint">Skipped completely. Glob patterns relative to the project, e.g. <code>docs/</code>, <code>*.md</code>, <code>test/fixtures/**</code>.</p>
+          <textarea id="allowPaths" rows="6" spellcheck="false"></textarea>
+        </div>
+        <div class="card">
+          <h2>Skip folders</h2>
+          <p class="hint">Folder names that are never scanned (any depth).</p>
+          <textarea id="skipDirs" rows="6" spellcheck="false"></textarea>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Limits</h2>
+        <div class="limits">
+          <label class="check"><input type="checkbox" id="skipBinary"> <span>Skip binary files</span></label>
+          <label class="check"><input type="checkbox" id="respectGitignore"> <span>Skip files ignored by .gitignore <em>(they never get pushed)</em></span></label>
+          <label class="num">Max file size <input type="number" id="maxFileSizeKB" min="1"> KB</label>
+          <label class="num">History: newest <input type="number" id="maxHistoryCommits" min="1"> commits</label>
+          <label class="num">AI review: up to <input type="number" id="aiMaxReview" min="0"> values</label>
+          <label class="num">AI deep check: up to <input type="number" id="aiMaxChunks" min="0"> chunks <em>(up to 60 comment/text lines each)</em></label>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>Read-only · local only (AI via Ollama on 127.0.0.1) · nothing leaves this PC</footer>
+  <script src="app.js"></script>
+</body>
+</html>
