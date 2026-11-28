@@ -24,7 +24,7 @@ const b64line = () => rnd(70, B62 + '+/');
 
 // A made-up person for the dirty repo.
 const PERSON = { first: 'Lena', last: 'Hofmann', email: ['lena', 'hofmann84'].join('.') + '@' + 'gmx.de', street: 'Lindenstraße 14', city: '79098 Freiburg', user: 'lhofmann' };
-const NOREPLY = '1234567+devbot@users.noreply.' + 'github.com';
+const NOREPLY = '1234567+devbot@users.noreply.github.com';
 const DOC_IP = ['192', '168', '1', '20'].join('.');
 
 function write(root, rel, text) {
