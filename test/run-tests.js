@@ -65,6 +65,8 @@ const leak = (st, values) => { const txt = JSON.stringify(st) + buildMarkdown(st
   ok(notes.includes('phone-intl') && notes.includes('path-windows') && notes.includes('private-ip'), 'NOTES.md: phone + user path + home IP found', JSON.stringify(notes));
   ok(JSON.stringify(rulesIn(st, 'README.md')) === '["password-assign"]', 'README.md: only the example api_key (placeholders ignored)', JSON.stringify(st.findings.filter(f => f.file === 'README.md').map(f => f.rule + ':' + f.masked)));
   ok(!has(st, 'app.py'), 'app.py: env lookups are not flagged');
+  const up = rulesIn(st, 'tools/upload.js');
+  ok(JSON.stringify(up) === '["email","openai","path-windows"]', 'tools/upload.js: fake key + fake mail + fake user path found, German comments not flagged', JSON.stringify(st.findings.filter(f => f.file === 'tools/upload.js').map(f => `${f.line} ${f.rule} ${f.masked}`)));
   ok(!has(st, 'old/secrets.txt'), 'deleted file is not in the current-state scan');
   ok(st.stats.placeholders >= 3, `placeholders recognised (${st.stats.placeholders})`);
   ok(leak(st, secretValues).length === 0, 'no planted value appears unmasked in results or report', leak(st, secretValues).join(', '));
@@ -88,7 +90,26 @@ const leak = (st, values) => { const txt = JSON.stringify(st) + buildMarkdown(st
   st = await scan(clean, { history: false, ai: false }, { allowPaths: ['docs/'] });
   ok(st.findings.length === 0 && st.stats.allowlistedFiles === 1, 'allowed folder is skipped');
 
-  console.log('\n4) Settings: categories off');
+  console.log('\n4) Settings');
+  ok(DEFAULTS.history === true && DEFAULTS.aiMaxChunks >= 300, 'defaults: git history on, AI deep check limit 300 requests');
+  {
+    const { loadSettings, DATA_DIR } = require('../src/settings');
+    const file = path.join(DATA_DIR, 'settings.json');
+    const before = fs.existsSync(file) ? fs.readFileSync(file) : null;
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ history: false, aiMaxChunks: 80, forbiddenWords: ['keep-me'] }));
+    const s1 = loadSettings();
+    ok(s1.history === true && s1.aiMaxChunks === DEFAULTS.aiMaxChunks && s1.forbiddenWords[0] === 'keep-me', 'settings from the old version get the new defaults once, own entries stay');
+    fs.writeFileSync(file, JSON.stringify({ ...s1, history: false }));
+    ok(loadSettings().history === false, 'switching history off afterwards is kept');
+    if (before) fs.writeFileSync(file, before); else fs.unlinkSync(file);
+  }
+  {
+    const { maskValue } = require('../src/mask');
+    ok(maskValue('Lena Hofmann', 'personal', 'low') === 'Lena Hofmann' && maskValue('eins zwei drei vier fünf sechs sieben acht', 'personal', 'low') === 'eins zwei drei vier fünf sechs …', 'low + no secret: first 6 words readable');
+    ok(maskValue('ab3fQ9xZ81kLmN0pQz', 'entropy', 'low') !== 'ab3fQ9xZ81kLmN0pQz' && maskValue('Lena Hofmann', 'personal', 'medium') === 'L… H…', 'secrets and higher levels stay masked');
+  }
+  console.log('   categories off');
   st = await scan(dirty, { history: false, ai: false }, { categories: { apikeys: false, emails: false } });
   ok(!st.findings.some(f => f.category === 'apikeys' || f.category === 'emails'), 'disabled categories are not reported');
 
@@ -125,12 +146,17 @@ const leak = (st, values) => { const txt = JSON.stringify(st) + buildMarkdown(st
       const keysKept = ['openai', 'anthropic', 'github', 'huggingface', 'google', 'aws-id', 'stripe', 'slack', 'discord-webhook', 'private-key'].filter(r => st.findings.some(f => f.rule === r));
       ok(keysKept.length === 10, `all 10 planted keys kept as real (${keysKept.length}/10)`, 'dismissed: ' + st.dismissed.map(f => f.rule + ' ' + f.ai.reason).join(' | '));
       ok(st.dismissed.some(f => f.file === 'README.md'), 'README example api_key dismissed as example', st.findings.filter(f => f.file === 'README.md').map(f => JSON.stringify(f.ai)).join(' '));
-      ok(st.findings.some(f => f.source === 'ai' && f.category === 'personal' && f.file === 'src/config.js'), 'AI found the private note / name / address in the code comment', st.findings.filter(f => f.source === 'ai').map(f => `${f.file}:${f.line} ${f.label} ${f.masked}`).join(' | '));
+      const aiF = st.findings.filter(f => f.source === 'ai');
+      const aiList = aiF.map(f => `${f.file}:${f.line} ${f.rule} ${f.severity} ${f.masked} – ${f.ai.reason}`).join(' | ');
+      ok(has(st, 'src/config.js', 'ai-name') && has(st, 'src/config.js', 'ai-address'), 'AI found the name and the address in the code comment', aiList);
+      ok(aiF.every(f => f.file === 'src/config.js' && /^(First name \+ surname|Street name with house number) – /.test(f.ai.reason)), 'AI reports only concrete names/addresses, with a reason that fits the text', aiList);
+      const upAI = st.findings.filter(f => f.file === 'tools/upload.js');
+      ok(!upAI.some(f => f.source === 'ai') && ['openai', 'email', 'path-windows'].every(r => upAI.some(f => f.rule === r)), 'tools/upload.js with AI: key, mail and path kept, German comments not flagged', upAI.map(f => `${f.line} ${f.rule} ${f.masked} ${f.ai && f.ai.reason}`).join(' | '));
       ok(leak(st, [...secretValues, PERSON.street, `${PERSON.first} ${PERSON.last}`]).length === 0, 'AI findings masked', (() => { const v = leak(st, [...secretValues, PERSON.street, `${PERSON.first} ${PERSON.last}`]); const txt = JSON.stringify(st) + buildMarkdown(st); return v.map(x => { const i = txt.indexOf(x); return txt.slice(Math.max(0, i - 120), i + x.length + 20).replace(x, '<<' + x.slice(0, 3) + '>>'); }).join(' ## '); })());
       t = Date.now();
       st = await scan(clean, { history: true, ai: true, model }, { allowValues: [...DEFAULTS.allowValues, DOC_IP] });
       console.log(`     (${((Date.now() - t) / 1000).toFixed(0)} s)`);
-      ok(st.ai.status === 'on' && st.ai.discoveryChunks > 0, `AI really ran on the clean repo (${st.ai.discoveryChunks} chunks)`, st.ai.message);
+      ok(st.ai.status === 'on' && st.ai.discoveryChunks > 0 && st.ai.candidates >= 2 && st.ai.candidatesChecked === st.ai.candidates, `AI really ran on the clean repo (${st.ai.candidatesChecked}/${st.ai.candidates} name candidates judged)`, st.ai.message);
       ok(st.status === 'done' && st.findings.length === 0, 'clean repo with AI: Clean – nothing found', st.findings.map(f => `${f.file}:${f.line} ${f.label} ${f.masked} ${f.ai && f.ai.reason}`).join(' | '));
     }
   }

@@ -28,7 +28,7 @@
           <button type="submit" class="btn primary" id="scanBtn">Scan</button>
         </div>
         <div class="opts">
-          <label class="check"><input type="checkbox" id="optHistory"> <span>Git history <em>(all commits + authors)</em></span></label>
+          <label class="check"><input type="checkbox" id="optHistory"> <span>Git history <em>(all commits, deleted files, authors)</em></span></label>
           <label class="check"><input type="checkbox" id="optAI"> <span>AI check</span></label>
           <label class="sel">Model <select id="model"></select></label>
         </div>
@@ -107,7 +107,7 @@
           <label class="num">Max file size <input type="number" id="maxFileSizeKB" min="1"> KB</label>
           <label class="num">History: newest <input type="number" id="maxHistoryCommits" min="1"> commits</label>
           <label class="num">AI review: up to <input type="number" id="aiMaxReview" min="0"> values</label>
-          <label class="num">AI deep check: up to <input type="number" id="aiMaxChunks" min="0"> chunks <em>(up to 60 comment/text lines each)</em></label>
+          <label class="num">AI deep check: up to <input type="number" id="aiMaxChunks" min="0"> requests <em>(10 name/address candidates each)</em></label>
         </div>
       </div>
     </section>

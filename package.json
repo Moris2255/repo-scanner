@@ -1,6 +1,6 @@
 {
   "name": "repo-scanner",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Finds leaked secrets and private data in a code project before you publish it – fully local, read-only.",
   "main": "server.js",
   "scripts": {

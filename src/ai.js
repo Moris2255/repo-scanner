@@ -99,25 +99,29 @@ async function review(model, items, signal) {
   return out;
 }
 
-const FIND_SYSTEM = `You look for PRIVATE PERSONAL DATA in a file excerpt from a code project that is about to be published on GitHub.
-Report only things a developer would NOT want to publish:
-- full names of real private people (e.g. "Lisa Brandt"), home or postal addresses, private phone numbers or e-mails,
-- private notes in comments or text (health, family, money, personal plans, password hints, private contacts),
-- secrets or credentials that look real.
-IGNORE: code identifiers, library or framework names, public figures, companies, open-source authors in license or copyright headers, obvious sample data (John Doe, Max Mustermann, Alice, Bob, example.com), and normal technical comments or TODOs.
-Most files contain nothing – then return an empty list. Only report items you are confident about.
-"line" is the line number shown before "|". "value" must be copied EXACTLY from that line (just the sensitive part). "reason": at most 12 words, English.`;
+const PEOPLE_SYSTEM = `You check a code project for PERSONAL DATA before it is published on GitHub.
+A scanner found candidates that might be the full name of a person or a postal address. For EACH candidate decide:
+- "real": the name of a real private person (developer, friend, colleague, customer, family) or a real street address of a home or private place.
+- "public": a well-known public figure, an author credited in a license, citation or library, a company, product, place or brand name.
+- "example": obvious sample or test data (Max Mustermann, John Doe, Musterstraße 1, 123 Main Street, characters from films or books).
+- "not_personal": the candidate is not a person's name or address at all (ordinary words or a phrase that only happens to be capitalized, UI text, code).
+- "unsure": you cannot tell.
+The language of the text (German, English, …) is NEVER a reason – normal comments and UI texts are fine in any language.
+Judge only the candidate value, using the line for context. Return one result per candidate id.`;
 
-const FIND_SCHEMA = {
+const PEOPLE_SCHEMA = {
   type: 'object',
-  properties: { items: { type: 'array', items: { type: 'object', properties: { line: { type: 'integer' }, value: { type: 'string' }, kind: { type: 'string', enum: ['name', 'address', 'private_note', 'contact', 'secret', 'other'] }, severity: { type: 'string', enum: ['high', 'medium', 'low'] }, reason: { type: 'string' } }, required: ['line', 'value', 'kind', 'severity', 'reason'] } } },
-  required: ['items'],
+  properties: { results: { type: 'array', items: { type: 'object', properties: { id: { type: 'integer' }, verdict: { type: 'string', enum: ['real', 'public', 'example', 'not_personal', 'unsure'] } }, required: ['id', 'verdict'] } } },
+  required: ['results'],
 };
 
-async function discover(model, file, items, signal) {
-  const text = items.map(it => `${it.n}| ${clip(it.text, 300)}`).join('\n');
-  const res = await chatJSON(model, FIND_SYSTEM, `File: ${file} (only comment and text lines are shown)\n\n${text}`, FIND_SCHEMA, signal);
-  return (res.items || []).filter(x => x && typeof x.value === 'string');
+// items: [{ type: 'name'|'address', value, file, lines: [text, …] }] -> Map index -> verdict
+async function checkPeople(model, items, signal) {
+  const text = items.map((it, i) => `### Candidate ${i}\ntype: ${it.type === 'address' ? 'street address' : 'person name'}\nvalue: ${clip(it.value, 120)}\nfile: ${it.file}\nline: ${it.lines.map(l => clip(l.trim(), 240)).join('\n      ')}`).join('\n\n');
+  const res = await chatJSON(model, PEOPLE_SYSTEM, text, PEOPLE_SCHEMA, signal);
+  const out = new Map();
+  for (const r of res.results || []) if (Number.isInteger(r.id) && items[r.id]) out.set(r.id, r.verdict);
+  return out;
 }
 
-module.exports = { OLLAMA, listModels, pickModel, gpuMemoryBytes, review, discover };
+module.exports = { OLLAMA, listModels, pickModel, gpuMemoryBytes, review, checkPeople };

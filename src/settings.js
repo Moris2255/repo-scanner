@@ -16,10 +16,10 @@ const DEFAULTS = {
   maxFileSizeKB: 1024,
   skipBinary: true,
   respectGitignore: true,
-  history: false,
+  history: true,
   ai: true,
   model: '',
-  aiMaxChunks: 80,
+  aiMaxChunks: 300,
   aiMaxReview: 300,
   maxHistoryCommits: 1000,
   recentTargets: [],
@@ -47,10 +47,17 @@ function sanitize(input, base) {
   return s;
 }
 
+// Settings saved by an older version get the new defaults once (history scan on, higher AI limit).
+const SETTINGS_VERSION = 2;
+
 function loadSettings() {
   let saved = {};
   try { saved = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { /* first start */ }
-  return sanitize(saved, { ...DEFAULTS, categories: { ...DEFAULTS.categories } });
+  if (saved && typeof saved === 'object' && (saved.version || 1) < SETTINGS_VERSION) {
+    delete saved.history;
+    if (Number(saved.aiMaxChunks) < DEFAULTS.aiMaxChunks) delete saved.aiMaxChunks;
+  }
+  return { ...sanitize(saved, { ...DEFAULTS, categories: { ...DEFAULTS.categories } }), version: SETTINGS_VERSION };
 }
 
 function saveSettings(patch) {

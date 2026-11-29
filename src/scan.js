@@ -10,17 +10,15 @@ const rules = require('./rules');
 const { listFiles } = require('./files');
 const git = require('./git');
 const ai = require('./ai');
+const personal = require('./personal');
 const { maskValue, maskLine } = require('./mask');
 const { DATA_DIR } = require('./settings');
 
 const CLONE_DIR = path.join(DATA_DIR, 'clones');
 const SEV = { high: 3, medium: 2, low: 1 };
 const REVIEW_CATS = new Set(['apikeys', 'passwords', 'privatekeys', 'emails', 'phones', 'paths', 'ips', 'entropy']);
-const KIND_LABEL = { name: 'Person name', address: 'Postal address', private_note: 'Private note', contact: 'Private contact', secret: 'Possible secret', other: 'Private data' };
-const PROSE_LINE = /(^|\s)(\/\/|#|\/\*|\*|<!--|--|;|"""|''')\s*\S/;
-const WORDS_STRING = /["'`][^"'`]*\p{L}{2,}\s+\p{L}{2,}[^"'`]*["'`]/u;
+const KIND_LABEL = { name: 'Person name', address: 'Postal address' };
 const COMMON_TOKENS = new Set('users home http https www com org net documents projects desktop downloads appdata local roaming program files settings'.split(' '));
-const SAMPLE_NAMES = /\b(john|jane)\s+doe\b|mustermann|^alice$|^bob$|^(alice|bob)\s|lorem ipsum|foo\s*bar/i;
 const GITHUB_RE = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:[/?#].*)?$/i;
 
 class CancelError extends Error {}
@@ -65,14 +63,6 @@ async function removeDir(dir) {
   return !fs.existsSync(dir);
 }
 
-function prioOf(ctx) {
-  const b = ctx.base.toLowerCase();
-  if (['.md', '.txt', '.rst', '.adoc', '.org', ''].includes(ctx.ext) || /readme|notes?|todo|changelog/.test(b)) return 0;
-  if (['.json', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.conf', '.env', '.properties', '.sh', '.bash', '.ps1', '.bat', '.cmd', '.sql', '.ipynb', '.xml'].includes(ctx.ext)) return 1;
-  if (ctx.isCode) return 2;
-  return 3;
-}
-
 class Scan extends EventEmitter {
   constructor(opts, settings) {
     super();
@@ -84,7 +74,8 @@ class Scan extends EventEmitter {
     this.raw = new Map();
     this.keys = new Set();
     this.lineHits = new Map();
-    this.discovery = [];
+    this.discovery = 0;
+    this.people = new Map(); // 'typevalue' -> { type, value, file, lines, occ: [{ rel, i, start, end }] }
     this.seq = 0;
     this.lastEmit = 0;
     this.allowRes = (settings.allowValues || []).map(wildcard);
@@ -94,7 +85,7 @@ class Scan extends EventEmitter {
       progress: { phase: 'prepare', done: 0, total: 0, label: '' },
       startedAt: Date.now(), finishedAt: null,
       stats: { files: 0, scanned: 0, lines: 0, bytes: 0, binary: 0, tooLarge: 0, unreadable: 0, gitignored: 0, skippedDirs: 0, allowlistedFiles: 0, allowedValues: 0, placeholders: 0, commits: 0, usedGitList: false },
-      ai: { status: 'pending', model: '', message: '', reviewed: 0, reviewTotal: 0, dismissed: 0, discoveryChunks: 0, discoveryFiles: 0, discoveryFilesTotal: 0, found: 0 },
+      ai: { status: 'pending', model: '', message: '', reviewed: 0, reviewTotal: 0, dismissed: 0, discoveryChunks: 0, discoveryFiles: 0, discoveryFilesTotal: 0, candidates: 0, candidatesChecked: 0, found: 0 },
       findings: [], dismissed: [], notes: [], tempRemoved: null,
     };
   }
@@ -123,7 +114,7 @@ class Scan extends EventEmitter {
     const f = {
       id: ++this.seq, file: loc.file, line: loc.line || 0, commit: loc.commit || null, where: loc.where || '',
       category: hit.category, categoryLabel: rules.CATEGORY_LABEL[hit.category] || hit.category,
-      rule: hit.rule, label: hit.label, severity: hit.severity, masked: maskValue(hit.value, hit.category),
+      rule: hit.rule, label: hit.label, severity: hit.severity, masked: maskValue(hit.value, hit.category, hit.severity),
       context: loc.context || '', note: hit.note || '', source: hit.source || 'rule', ai: null,
     };
     this.raw.set(f.id, { value: hit.value, valueKey: hit.rule + '\u0001' + hit.value, context: loc.rawContext || [] });
@@ -188,7 +179,7 @@ class Scan extends EventEmitter {
       await aiP;
       if (st.ai.status === 'on') {
         await this.aiReview();
-        if (st.ai.status === 'on') await this.aiDiscover();
+        if (st.ai.status === 'on') await this.aiPeople();
       }
       st.status = 'done';
     } catch (e) {
@@ -268,7 +259,7 @@ class Scan extends EventEmitter {
       st.stats.bytes += s.size;
       st.stats.lines += this.scanText(rel, text);
       if (!binary && rules.DISCOVERY_EXT.has(ctx.ext) && !ctx.isLock && !ctx.isMin && s.size > 0 && s.size <= 400 * 1024)
-        this.discovery.push({ rel, abs, size: s.size, prio: prioOf(ctx) });
+        this.collectPeople(rel, text);
       if (i % 200 === 0) await new Promise(r => setImmediate(r));
     }
     this.progress('files', i, L.files.length, '', true);
@@ -411,50 +402,54 @@ class Scan extends EventEmitter {
     this.progress('ai-review', list.length, list.length, '', true);
   }
 
-  async aiDiscover() {
+  collectPeople(rel, text) {
+    this.discovery++;
+    if (!this.settings.categories.personal || this.state.options.ai === false) return;
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      for (const c of personal.candidates(lines[i])) {
+        const key = c.type + '\u0001' + c.value.toLowerCase();
+        let e = this.people.get(key);
+        if (!e) {
+          if (this.people.size >= 20000) return;
+          e = { type: c.type, value: c.value, file: rel, lines: [], occ: [] };
+          this.people.set(key, e);
+        }
+        if (e.lines.length < 2 && !e.lines.includes(lines[i])) e.lines.push(lines[i]);
+        if (e.occ.length < 50) e.occ.push({ rel, line: lines[i], i, start: c.start, end: c.end });
+      }
+    }
+  }
+
+  // AI deep check: the local model only judges name/address candidates (real person / sample / public / not a name).
+  async aiPeople() {
     const st = this.state;
+    st.ai.discoveryFilesTotal = this.discovery;
     if (!this.settings.categories.personal) return;
+    const all = [...this.people.values()];
+    const B = 10;
     const budget = this.settings.aiMaxChunks;
-    const files = this.discovery.sort((a, b) => a.prio - b.prio || a.size - b.size);
-    st.ai.discoveryFilesTotal = files.length;
-    if (!files.length || !budget) return;
-    // Only text and comments go to the model – that is where names, addresses and private notes live.
-    const plan = [];
-    for (const file of files) {
-      let text;
-      try { text = await fsp.readFile(file.abs, 'utf8'); } catch { continue; }
-      const lines = text.split(/\r?\n/);
-      const prose = file.prio === 0;
-      const picked = [];
-      lines.forEach((l, i) => { if (l.trim().length > 2 && (prose || PROSE_LINE.test(l) || WORDS_STRING.test(l))) picked.push({ n: i + 1, text: l.length > 300 ? l.slice(0, 300) : l }); });
-      const chunks = [];
-      let cur = [], chars = 0;
-      for (const p of picked) {
-        if (cur.length && (cur.length >= 60 || chars + p.text.length > 3500)) { chunks.push(cur); cur = []; chars = 0; }
-        cur.push(p); chars += p.text.length + 8;
-      }
-      if (cur.length) chunks.push(cur);
-      plan.push({ file, lines, chunks });
+    const total = Math.min(all.length, budget * B);
+    let checked = 0;
+    for (let k = 0; k < total; k += B) {
+      this.check();
+      const batch = all.slice(k, Math.min(k + B, total));
+      this.progress('ai-deep', k, total, batch[0].file, true);
+      let verdicts;
+      try { verdicts = await ai.checkPeople(st.ai.model, batch, this.signal); } catch (e) { this.aiFailed(e); return; }
+      st.ai.discoveryChunks++;
+      batch.forEach((c, j) => {
+        const v = verdicts.get(j);
+        if (v === 'real' || v === 'unsure') for (const o of c.occ) this.addPerson(c, o, v);
+      });
+      checked += batch.length;
+      this.emit('refresh');
     }
-    const total = Math.min(budget, plan.reduce((n, p) => n + p.chunks.length, 0));
-    let used = 0;
-    for (const { file, lines, chunks } of plan) {
-      let complete = true;
-      for (const chunk of chunks) {
-        if (used >= budget) { complete = false; break; }
-        this.check();
-        this.progress('ai-deep', used, total, file.rel, true);
-        let items;
-        try { items = await ai.discover(st.ai.model, file.rel, chunk, this.signal); } catch (e) { this.aiFailed(e); return; }
-        used++;
-        st.ai.discoveryChunks = used;
-        for (const it of items) this.addAIItem(file.rel, lines, chunk, it);
-      }
-      if (complete) st.ai.discoveryFiles++;
-      if (chunks.length) this.emit('refresh');
-    }
-    if (st.ai.discoveryFiles < plan.length)
-      st.notes.push(`AI deep check read ${st.ai.discoveryFiles} of ${plan.length} text files (limit: ${budget} chunks – raise it in Settings for big projects).`);
+    st.ai.candidates = all.length;
+    st.ai.candidatesChecked = checked;
+    st.ai.discoveryFiles = this.discovery;
+    if (checked < all.length)
+      st.notes.push(`AI deep check judged ${checked} of ${all.length} name/address candidates (limit: ${budget} requests – raise it in Settings).`);
     this.progress('ai-deep', total, total, '', true);
   }
 
@@ -472,41 +467,26 @@ class Scan extends EventEmitter {
     return hits.length ? maskLine(r, hits, 400) : r;
   }
 
-  addAIItem(rel, lines, chunk, it) {
-    const value = String(it.value || '').trim();
-    const kind = it.kind;
-    if (!KIND_LABEL[kind] || kind === 'secret' || kind === 'other') return; // secrets are the rules' job
-    if (value.length < 3 || value.length > 300 || SAMPLE_NAMES.test(value)) return;
-    if (/[_{}()=;<>$\\]|^\w+\.\w+$/.test(value) || /^[A-Z0-9_]+$/.test(value)) return; // code, not personal data
-    const words = value.split(/\s+/).filter(Boolean);
-    if (kind === 'name' && (words.length < 2 || words.length > 4 || !words.every(w => /^\p{Lu}[\p{L}'.-]+$/u.test(w)))) return;
-    if (kind === 'address' && (words.length < 2 || !/\d/.test(value) || !/\p{L}{3}/u.test(value))) return;
-    if ((kind === 'private_note' || kind === 'contact') && words.length < 3 && !/@|\+?\d[\d \/-]{6,}/.test(value)) return;
-    // The value must really be in the text near the given line – otherwise the model made it up.
-    const want = Number(it.line);
-    const nums = chunk.map(c => c.n).sort((a, b) => Math.abs(a - want) - Math.abs(b - want));
-    let idx = -1, pos = -1;
-    for (const n of nums) {
-      const l = lines[n - 1] || '';
-      pos = l.indexOf(value);
-      if (pos < 0) pos = l.toLowerCase().indexOf(value.toLowerCase());
-      if (pos >= 0) { idx = n - 1; break; }
-    }
-    if (idx < 0) return;
-    const existing = this.lineHits.get(rel + '\u0001' + (idx + 1)) || [];
-    if (existing.some(h => pos >= h.start && pos + value.length <= h.end)) return; // already covered by a rule
-    const raw = lines[idx].slice(pos, pos + value.length);
-    const hit = { rule: 'ai-' + kind, label: KIND_LABEL[kind], category: 'personal', severity: SEV[it.severity] ? it.severity : 'medium', value: raw, start: pos, end: pos + value.length, note: '', source: 'ai' };
-    const f = this.addHit(hit, { file: rel, line: idx + 1, context: maskLine(lines[idx], [...existing, hit]) });
-    if (f) {
-      f.ai = { verdict: 'found', reason: this.scrub(it.reason, raw) };
-      existing.push(hit);
-      this.lineHits.set(rel + '\u0001' + (idx + 1), existing);
-      this.state.ai.found++;
-      // Other findings on this line showed the context before the AI hit was known – mask it there too.
-      const ctx = maskLine(lines[idx], existing);
-      for (const g of this.state.findings) if (g.file === rel && g.line === idx + 1 && !g.commit) g.context = ctx;
-    }
+  addPerson(c, o, verdict) {
+    const key = o.rel + '\u0001' + (o.i + 1);
+    const existing = this.lineHits.get(key) || [];
+    if (existing.some(h => o.start >= h.start && o.end <= h.end)) return; // already covered by a rule
+    const isAddr = c.type === 'address';
+    const severity = verdict === 'unsure' ? 'low' : isAddr ? 'high' : 'medium';
+    const raw = o.line.slice(o.start, o.end);
+    const hit = { rule: 'ai-' + c.type, label: KIND_LABEL[c.type], category: 'personal', severity, value: raw, start: o.start, end: o.end, note: '', source: 'ai' };
+    const f = this.addHit(hit, { file: o.rel, line: o.i + 1, context: maskLine(o.line, [...existing, hit]) });
+    if (!f) return;
+    const what = isAddr ? 'Street name with house number' : 'First name + surname';
+    f.ai = verdict === 'unsure'
+      ? { verdict: 'unsure', reason: `${what} – the local AI is not sure if this is real personal data. Please check.` }
+      : { verdict: 'found', reason: `${what} – the local AI rates it as ${isAddr ? 'a real address' : 'a real private person'} (not sample data or a public figure).` };
+    existing.push(hit);
+    this.lineHits.set(key, existing);
+    this.state.ai.found++;
+    // Other findings on this line showed the context before this hit was known – mask it there too.
+    const ctx = maskLine(o.line, existing);
+    for (const g of this.state.findings) if (g.file === o.rel && g.line === o.i + 1 && !g.commit) g.context = ctx;
   }
 }
 

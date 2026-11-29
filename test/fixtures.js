@@ -64,6 +64,7 @@ function buildDirty(root) {
     discord: `https://discord.com/api/webhooks/${rnd(18, '0123456789')}/${rnd(68)}`,
     dbPassword: rnd(10) + '-!',
     smtpPassword: rnd(12),
+    uploadKey: 'sk-proj-' + rnd(48),
   };
   // Values are glued together at runtime so the scanner's own source stays clean when it scans itself.
   const phone = ['+49', '176', '4823', '9915'].join(' ');
@@ -93,6 +94,21 @@ function buildDirty(root) {
     `Call me at ${phone} if the build breaks.`,
     `My local checkout: C:${sep}Users${sep}${PERSON.user}${sep}Projects${sep}shop`,
     `Printer at ${homeIp}`,
+    '',
+  ].join('\n'));
+  // Real hits between harmless German comments and UI texts: only the key, the mail and the user path may be reported.
+  write(root, 'tools/upload.js', [
+    '// Lädt die Datei hoch und zeigt danach eine Meldung im Fenster',
+    '// Wenn der Server nicht antwortet, nach 5 Sekunden nochmal versuchen',
+    `const UPLOAD_KEY = "${secrets.uploadKey}";`,
+    `const KONTAKT = "${['max.weber', 'web.de'].join('@')}"; // Fragen zum Upload`,
+    `const ORDNER = 'C:${sep}${sep}Users${sep}${sep}Max${sep}${sep}Documents${sep}${sep}upload';`,
+    '/* Neue Version prüfen, dann Fenster schließen und Einstellungen speichern */',
+    'function hochladen(datei) {',
+    '  // Fortschritt anzeigen – bei großen Dateien dauert das etwas länger',
+    "  zeige('Datei wird hochgeladen …');",
+    "  zeige('Fertig! Alles gespeichert. Du kannst das Fenster jetzt schließen.');",
+    '}',
     '',
   ].join('\n'));
   write(root, 'README.md', [
@@ -145,6 +161,17 @@ function buildClean(root) {
     '',
   ].join('\n'));
   write(root, 'docs/setup.md', '# Phone test\nOpen http://' + DOC_IP + ':3000 on your phone (replace with your PC address).\n');
+  // German comments and UI texts, a public figure and sample data – nothing of this is personal data.
+  write(root, 'src/ui.js', [
+    '// Einstellungen laden und das Fenster neu zeichnen',
+    '// Sortierung nach dem Algorithmus von Donald Knuth (TAOCP Band 3)',
+    "const BEISPIEL = 'Max Mustermann, Musterstraße 1, 12345 Musterstadt';",
+    '/* Beim Start den Ordner anlegen, falls er fehlt – sonst Fehlermeldung zeigen */',
+    "const TEXTE = { speichern: 'Speichern', fertig: 'Alles erledigt – du kannst das Fenster schließen.', fehler: 'Ups, da ging etwas schief. Bitte nochmal versuchen.' };",
+    '// Feiertage: Tag der Deutschen Einheit, Martin Luther King Day (USA)',
+    "// Neue Version gefunden? Dann Hinweis unten rechts anzeigen und nach dem Neustart fragen",
+    '',
+  ].join('\n'));
   write(root, 'public/style.css', 'body { color: #222; background: url("data:image/svg+xml;base64,' + rnd(80, B62 + '+/') + '"); }\n');
   write(root, '.gitignore', 'node_modules/\n.env\n');
   git(root, ['add', '-A'], author);

@@ -20,7 +20,7 @@ function where(f) {
 
 function aiLine(st) {
   const a = st.ai;
-  if (a.status === 'on') return `on (${a.model}) – reviewed ${a.reviewed} values, dismissed ${a.dismissed} as examples, deep-checked ${a.discoveryFiles}/${a.discoveryFilesTotal} text files, found ${a.found} extra`;
+  if (a.status === 'on') return `on (${a.model}) – reviewed ${a.reviewed} values, dismissed ${a.dismissed} as examples, judged ${a.candidatesChecked}/${a.candidates} name/address candidates in ${a.discoveryFilesTotal} text files, found ${a.found}`;
   return a.message || 'off';
 }
 

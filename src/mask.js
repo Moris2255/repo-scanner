@@ -23,8 +23,19 @@ function maskEmail(v) {
   return local.slice(0, 1) + '…' + (local.length > 3 ? local.slice(-1) : '') + s.slice(at);
 }
 
-function maskValue(value, category) {
+// Low-severity findings that are not secrets (a home-network IP, a name the AI is unsure about) stay readable:
+// the first ~6 words, so you can judge them at a glance. Keys, passwords and the like are always masked.
+const SECRET_CATS = new Set(['apikeys', 'passwords', 'privatekeys', 'entropy', 'custom', 'gitauthor']);
+
+function readable(v) {
+  const words = String(v).trim().split(/\s+/);
+  const out = words.slice(0, 6).join(' ').slice(0, 80);
+  return out + (words.length > 6 || out.length < words.slice(0, 6).join(' ').length ? ' …' : '');
+}
+
+function maskValue(value, category, severity) {
   const v = String(value || '');
+  if (severity === 'low' && !SECRET_CATS.has(category)) return readable(v);
   switch (category) {
     case 'envfiles':
       return v; // just the file name
@@ -66,7 +77,7 @@ function maskLine(line, hits, width = 180) {
     if (h.start < pos) continue;
     out += line.slice(pos, h.start);
     if (firstAt < 0) firstAt = out.length;
-    out += maskValue(line.slice(h.start, h.end), h.category);
+    out += maskValue(line.slice(h.start, h.end), h.category, h.severity);
     pos = h.end;
   }
   out += line.slice(pos);
@@ -79,4 +90,4 @@ function maskLine(line, hits, width = 180) {
   return (start > 0 ? '…' : '') + out.slice(start, start + width) + (start + width < out.length ? '…' : '');
 }
 
-module.exports = { maskValue, maskLine, maskPlain };
+module.exports = { maskValue, maskLine, maskPlain, SECRET_CATS };

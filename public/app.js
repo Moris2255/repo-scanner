@@ -162,7 +162,7 @@
     title.append(el('span', 'sev ' + f.severity, f.severity), el('span', 'label', f.label));
     if (f.masked && f.masked !== f.file) title.append(el('span', 'val', f.masked));
     if (f.commit) title.append(el('span', 'tag hist', (f.where === 'git history' ? 'history ' : f.where + ' ') + f.commit));
-    if (f.source === 'ai') title.append(el('span', 'tag ai', 'found by AI'));
+    if (f.source === 'ai') title.append(el('span', 'tag ai', f.ai && f.ai.verdict === 'unsure' ? 'AI: unsure' : 'found by AI'));
     else if (f.ai) title.append(el('span', 'tag ai', 'AI: ' + f.ai.verdict));
     title.append(el('span', 'tag', f.categoryLabel));
     body.append(title);
